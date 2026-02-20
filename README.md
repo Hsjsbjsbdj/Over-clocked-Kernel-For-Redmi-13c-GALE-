@@ -12,14 +12,13 @@ Designed specifically for **Xiaomi Redmi 13C / POCO C65 (MediaTek Helio G85)**.
 - System stability
 - Battery efficiency
 - Smooth daily usage
-- Clean and maintainable codebase
 
 ---
 
 ## 📱 Supported Devices
 
-- Xiaomi Redmi 13C (gale)
-- POCO C65 (gale)
+- Redmi 13C (gale)
+- POCO C65 (gust)
 
 ---
 
@@ -36,4 +35,4 @@ chmod +x build.sh
 This project is based on the kernel source originally maintained by **Mayuri-Chan**.
 
 Source repository:
-https://github.com/Mayuri-Chan/
+https://github.com/Mayuri-Chan/android_kernel_xiaomi_gale
