@@ -1,8 +1,8 @@
 /*
- *  MQ Deadline i/o scheduler - adaptation of the legacy deadline scheduler,
- *  for the blk-mq scheduling framework
+ * MQ Deadline i/o scheduler - adaptation of the legacy deadline scheduler,
+ * for the blk-mq scheduling framework
  *
- *  Copyright (C) 2016 Jens Axboe <axboe@kernel.dk>
+ * Copyright (C) 2016 Jens Axboe <axboe@kernel.dk>
  */
 #include <linux/kernel.h>
 #include <linux/fs.h>
@@ -26,47 +26,47 @@
 /*
  * See Documentation/block/deadline-iosched.txt
  */
-static const int read_expire = HZ / 2;  /* max time before a read is submitted. */
-static const int write_expire = 5 * HZ; /* ditto for writes, these limits are SOFT! */
-static const int writes_starved = 2;    /* max times reads can starve a write */
-static const int fifo_batch = 16;       /* # of sequential requests treated as one
-				     by the above parameters. For throughput. */
+static const int read_expire = HZ / 4;  /* Otimização: max time before a read is submitted. */
+static const int write_expire = 2 * HZ; /* Otimização: ditto for writes, these limits are SOFT! */
+static const int writes_starved = 4;    /* Otimização: max times reads can starve a write */
+static const int fifo_batch = 32;       /* Otimização: # of sequential requests treated as one
+                                           by the above parameters. For throughput. */
 
 struct deadline_data {
-	/*
-	 * run time data
-	 */
+    /*
+     * run time data
+     */
 
-	/*
-	 * requests (deadline_rq s) are present on both sort_list and fifo_list
-	 */
-	struct rb_root sort_list[2];
-	struct list_head fifo_list[2];
+    /*
+     * requests (deadline_rq s) are present on both sort_list and fifo_list
+     */
+    struct rb_root sort_list[2];
+    struct list_head fifo_list[2];
 
-	/*
-	 * next in sort order. read, write or both are NULL
-	 */
-	struct request *next_rq[2];
-	unsigned int batching;		/* number of sequential requests made */
-	unsigned int starved;		/* times reads have starved writes */
+    /*
+     * next in sort order. read, write or both are NULL
+     */
+    struct request *next_rq[2];
+    unsigned int batching;        /* number of sequential requests made */
+    unsigned int starved;        /* times reads have starved writes */
 
-	/*
-	 * settings that change how the i/o scheduler behaves
-	 */
-	int fifo_expire[2];
-	int fifo_batch;
-	int writes_starved;
-	int front_merges;
+    /*
+     * settings that change how the i/o scheduler behaves
+     */
+    int fifo_expire[2];
+    int fifo_batch;
+    int writes_starved;
+    int front_merges;
 
-	spinlock_t lock;
-	spinlock_t zone_lock;
-	struct list_head dispatch;
+    spinlock_t lock;
+    spinlock_t zone_lock;
+    struct list_head dispatch;
 };
 
 static inline struct rb_root *
 deadline_rb_root(struct deadline_data *dd, struct request *rq)
 {
-	return &dd->sort_list[rq_data_dir(rq)];
+    return &dd->sort_list[rq_data_dir(rq)];
 }
 
 /*
@@ -75,31 +75,31 @@ deadline_rb_root(struct deadline_data *dd, struct request *rq)
 static inline struct request *
 deadline_latter_request(struct request *rq)
 {
-	struct rb_node *node = rb_next(&rq->rb_node);
+    struct rb_node *node = rb_next(&rq->rb_node);
 
-	if (node)
-		return rb_entry_rq(node);
+    if (node)
+        return rb_entry_rq(node);
 
-	return NULL;
+    return NULL;
 }
 
 static void
 deadline_add_rq_rb(struct deadline_data *dd, struct request *rq)
 {
-	struct rb_root *root = deadline_rb_root(dd, rq);
+    struct rb_root *root = deadline_rb_root(dd, rq);
 
-	elv_rb_add(root, rq);
+    elv_rb_add(root, rq);
 }
 
 static inline void
 deadline_del_rq_rb(struct deadline_data *dd, struct request *rq)
 {
-	const int data_dir = rq_data_dir(rq);
+    const int data_dir = rq_data_dir(rq);
 
-	if (dd->next_rq[data_dir] == rq)
-		dd->next_rq[data_dir] = deadline_latter_request(rq);
+    if (dd->next_rq[data_dir] == rq)
+        dd->next_rq[data_dir] = deadline_latter_request(rq);
 
-	elv_rb_del(deadline_rb_root(dd, rq), rq);
+    elv_rb_del(deadline_rb_root(dd, rq), rq);
 }
 
 /*
@@ -107,54 +107,54 @@ deadline_del_rq_rb(struct deadline_data *dd, struct request *rq)
  */
 static void deadline_remove_request(struct request_queue *q, struct request *rq)
 {
-	struct deadline_data *dd = q->elevator->elevator_data;
+    struct deadline_data *dd = q->elevator->elevator_data;
 
-	list_del_init(&rq->queuelist);
+    list_del_init(&rq->queuelist);
 
-	/*
-	 * We might not be on the rbtree, if we are doing an insert merge
-	 */
-	if (!RB_EMPTY_NODE(&rq->rb_node))
-		deadline_del_rq_rb(dd, rq);
+    /*
+     * We might not be on the rbtree, if we are doing an insert merge
+     */
+    if (!RB_EMPTY_NODE(&rq->rb_node))
+        deadline_del_rq_rb(dd, rq);
 
-	elv_rqhash_del(q, rq);
-	if (q->last_merge == rq)
-		q->last_merge = NULL;
+    elv_rqhash_del(q, rq);
+    if (q->last_merge == rq)
+        q->last_merge = NULL;
 }
 
 static void dd_request_merged(struct request_queue *q, struct request *req,
-			      enum elv_merge type)
+                  enum elv_merge type)
 {
-	struct deadline_data *dd = q->elevator->elevator_data;
+    struct deadline_data *dd = q->elevator->elevator_data;
 
-	/*
-	 * if the merge was a front merge, we need to reposition request
-	 */
-	if (type == ELEVATOR_FRONT_MERGE) {
-		elv_rb_del(deadline_rb_root(dd, req), req);
-		deadline_add_rq_rb(dd, req);
-	}
+    /*
+     * if the merge was a front merge, we need to reposition request
+     */
+    if (type == ELEVATOR_FRONT_MERGE) {
+        elv_rb_del(deadline_rb_root(dd, req), req);
+        deadline_add_rq_rb(dd, req);
+    }
 }
 
 static void dd_merged_requests(struct request_queue *q, struct request *req,
-			       struct request *next)
+                               struct request *next)
 {
-	/*
-	 * if next expires before rq, assign its expire time to rq
-	 * and move into next position (next will be deleted) in fifo
-	 */
-	if (!list_empty(&req->queuelist) && !list_empty(&next->queuelist)) {
-		if (time_before((unsigned long)next->fifo_time,
-				(unsigned long)req->fifo_time)) {
-			list_move(&req->queuelist, &next->queuelist);
-			req->fifo_time = next->fifo_time;
-		}
-	}
+    /*
+     * if next expires before rq, assign its expire time to rq
+     * and move into next position (next will be deleted) in fifo
+     */
+    if (!list_empty(&req->queuelist) && !list_empty(&next->queuelist)) {
+        if (time_before((unsigned long)next->fifo_time,
+                (unsigned long)req->fifo_time)) {
+            list_move(&req->queuelist, &next->queuelist);
+            req->fifo_time = next->fifo_time;
+        }
+    }
 
-	/*
-	 * kill knowledge of next, this one is a goner
-	 */
-	deadline_remove_request(q, next);
+    /*
+     * kill knowledge of next, this one is a goner
+     */
+    deadline_remove_request(q, next);
 }
 
 /*
@@ -163,16 +163,16 @@ static void dd_merged_requests(struct request_queue *q, struct request *req,
 static void
 deadline_move_request(struct deadline_data *dd, struct request *rq)
 {
-	const int data_dir = rq_data_dir(rq);
+    const int data_dir = rq_data_dir(rq);
 
-	dd->next_rq[READ] = NULL;
-	dd->next_rq[WRITE] = NULL;
-	dd->next_rq[data_dir] = deadline_latter_request(rq);
+    dd->next_rq[READ] = NULL;
+    dd->next_rq[WRITE] = NULL;
+    dd->next_rq[data_dir] = deadline_latter_request(rq);
 
-	/*
-	 * take it off the sort and fifo list
-	 */
-	deadline_remove_request(rq->q, rq);
+    /*
+     * take it off the sort and fifo list
+     */
+    deadline_remove_request(rq->q, rq);
 }
 
 /*
@@ -181,15 +181,15 @@ deadline_move_request(struct deadline_data *dd, struct request *rq)
  */
 static inline int deadline_check_fifo(struct deadline_data *dd, int ddir)
 {
-	struct request *rq = rq_entry_fifo(dd->fifo_list[ddir].next);
+    struct request *rq = rq_entry_fifo(dd->fifo_list[ddir].next);
 
-	/*
-	 * rq is expired!
-	 */
-	if (time_after_eq(jiffies, (unsigned long)rq->fifo_time))
-		return 1;
+    /*
+     * rq is expired!
+     */
+    if (time_after_eq(jiffies, (unsigned long)rq->fifo_time))
+        return 1;
 
-	return 0;
+    return 0;
 }
 
 /*
@@ -199,33 +199,33 @@ static inline int deadline_check_fifo(struct deadline_data *dd, int ddir)
 static struct request *
 deadline_fifo_request(struct deadline_data *dd, int data_dir)
 {
-	struct request *rq;
-	unsigned long flags;
+    struct request *rq;
+    unsigned long flags;
 
-	if (WARN_ON_ONCE(data_dir != READ && data_dir != WRITE))
-		return NULL;
+    if (WARN_ON_ONCE(data_dir != READ && data_dir != WRITE))
+        return NULL;
 
-	if (list_empty(&dd->fifo_list[data_dir]))
-		return NULL;
+    if (list_empty(&dd->fifo_list[data_dir]))
+        return NULL;
 
-	rq = rq_entry_fifo(dd->fifo_list[data_dir].next);
-	if (data_dir == READ || !blk_queue_is_zoned(rq->q))
-		return rq;
+    rq = rq_entry_fifo(dd->fifo_list[data_dir].next);
+    if (data_dir == READ || !blk_queue_is_zoned(rq->q))
+        return rq;
 
-	/*
-	 * Look for a write request that can be dispatched, that is one with
-	 * an unlocked target zone.
-	 */
-	spin_lock_irqsave(&dd->zone_lock, flags);
-	list_for_each_entry(rq, &dd->fifo_list[WRITE], queuelist) {
-		if (blk_req_can_dispatch_to_zone(rq))
-			goto out;
-	}
-	rq = NULL;
+    /*
+     * Look for a write request that can be dispatched, that is one with
+     * an unlocked target zone.
+     */
+    spin_lock_irqsave(&dd->zone_lock, flags);
+    list_for_each_entry(rq, &dd->fifo_list[WRITE], queuelist) {
+        if (blk_req_can_dispatch_to_zone(rq))
+            goto out;
+    }
+    rq = NULL;
 out:
-	spin_unlock_irqrestore(&dd->zone_lock, flags);
+    spin_unlock_irqrestore(&dd->zone_lock, flags);
 
-	return rq;
+    return rq;
 }
 
 /*
@@ -235,32 +235,32 @@ out:
 static struct request *
 deadline_next_request(struct deadline_data *dd, int data_dir)
 {
-	struct request *rq;
-	unsigned long flags;
+    struct request *rq;
+    unsigned long flags;
 
-	if (WARN_ON_ONCE(data_dir != READ && data_dir != WRITE))
-		return NULL;
+    if (WARN_ON_ONCE(data_dir != READ && data_dir != WRITE))
+        return NULL;
 
-	rq = dd->next_rq[data_dir];
-	if (!rq)
-		return NULL;
+    rq = dd->next_rq[data_dir];
+    if (!rq)
+        return NULL;
 
-	if (data_dir == READ || !blk_queue_is_zoned(rq->q))
-		return rq;
+    if (data_dir == READ || !blk_queue_is_zoned(rq->q))
+        return rq;
 
-	/*
-	 * Look for a write request that can be dispatched, that is one with
-	 * an unlocked target zone.
-	 */
-	spin_lock_irqsave(&dd->zone_lock, flags);
-	while (rq) {
-		if (blk_req_can_dispatch_to_zone(rq))
-			break;
-		rq = deadline_latter_request(rq);
-	}
-	spin_unlock_irqrestore(&dd->zone_lock, flags);
+    /*
+     * Look for a write request that can be dispatched, that is one with
+     * an unlocked target zone.
+     */
+    spin_lock_irqsave(&dd->zone_lock, flags);
+    while (rq) {
+        if (blk_req_can_dispatch_to_zone(rq))
+            break;
+        rq = deadline_latter_request(rq);
+    }
+    spin_unlock_irqrestore(&dd->zone_lock, flags);
 
-	return rq;
+    return rq;
 }
 
 /*
@@ -269,106 +269,107 @@ deadline_next_request(struct deadline_data *dd, int data_dir)
  */
 static struct request *__dd_dispatch_request(struct deadline_data *dd)
 {
-	struct request *rq, *next_rq;
-	bool reads, writes;
-	int data_dir;
+    struct request *rq, *next_rq;
+    bool reads, writes;
+    int data_dir;
 
-	if (!list_empty(&dd->dispatch)) {
-		rq = list_first_entry(&dd->dispatch, struct request, queuelist);
-		list_del_init(&rq->queuelist);
-		goto done;
-	}
+    if (!list_empty(&dd->dispatch)) {
+        rq = list_first_entry(&dd->dispatch, struct request, queuelist);
+        list_del_init(&rq->queuelist);
+        goto done;
+    }
 
-	reads = !list_empty(&dd->fifo_list[READ]);
-	writes = !list_empty(&dd->fifo_list[WRITE]);
+    reads = !list_empty(&dd->fifo_list[READ]);
+    writes = !list_empty(&dd->fifo_list[WRITE]);
 
-	/*
-	 * batches are currently reads XOR writes
-	 */
-	rq = deadline_next_request(dd, WRITE);
-	if (!rq)
-		rq = deadline_next_request(dd, READ);
+    /*
+     * batches are currently reads XOR writes
+     */
+    rq = deadline_next_request(dd, WRITE);
+    if (!rq)
+        rq = deadline_next_request(dd, READ);
 
-	if (rq && dd->batching < dd->fifo_batch)
-		/* we have a next request are still entitled to batch */
-		goto dispatch_request;
+    if (rq && dd->batching < dd->fifo_batch)
+        /* we have a next request are still entitled to batch */
+        goto dispatch_request;
 
-	/*
-	 * at this point we are not running a batch. select the appropriate
-	 * data direction (read / write)
-	 */
+    /*
+     * at this point we are not running a batch. select the appropriate
+     * data direction (read / write)
+     */
 
-	if (reads) {
-		BUG_ON(RB_EMPTY_ROOT(&dd->sort_list[READ]));
+    if (reads) {
+        BUG_ON(RB_EMPTY_ROOT(&dd->sort_list[READ]));
 
-		if (deadline_fifo_request(dd, WRITE) &&
-		    (dd->starved++ >= dd->writes_starved))
-			goto dispatch_writes;
+        /* Otimização: tolerância contra starvation de escrita duplicada (* 2) para fluidez de UI */
+        if (deadline_fifo_request(dd, WRITE) &&
+            (dd->starved++ >= (dd->writes_starved * 2)))
+            goto dispatch_writes;
 
-		data_dir = READ;
+        data_dir = READ;
 
-		goto dispatch_find_request;
-	}
+        goto dispatch_find_request;
+    }
 
-	/*
-	 * there are either no reads or writes have been starved
-	 */
+    /*
+     * there are either no reads or writes have been starved
+     */
 
-	if (writes) {
+    if (writes) {
 dispatch_writes:
-		BUG_ON(RB_EMPTY_ROOT(&dd->sort_list[WRITE]));
+        BUG_ON(RB_EMPTY_ROOT(&dd->sort_list[WRITE]));
 
-		dd->starved = 0;
+        dd->starved = 0;
 
-		data_dir = WRITE;
+        data_dir = WRITE;
 
-		goto dispatch_find_request;
-	}
+        goto dispatch_find_request;
+    }
 
-	return NULL;
+    return NULL;
 
 dispatch_find_request:
-	/*
-	 * we are not running a batch, find best request for selected data_dir
-	 */
-	next_rq = deadline_next_request(dd, data_dir);
-	if (deadline_check_fifo(dd, data_dir) || !next_rq) {
-		/*
-		 * A deadline has expired, the last request was in the other
-		 * direction, or we have run out of higher-sectored requests.
-		 * Start again from the request with the earliest expiry time.
-		 */
-		rq = deadline_fifo_request(dd, data_dir);
-	} else {
-		/*
-		 * The last req was the same dir and we have a next request in
-		 * sort order. No expired requests so continue on from here.
-		 */
-		rq = next_rq;
-	}
+    /*
+     * we are not running a batch, find best request for selected data_dir
+     */
+    next_rq = deadline_next_request(dd, data_dir);
+    if (deadline_check_fifo(dd, data_dir) || !next_rq) {
+        /*
+         * A deadline has expired, the last request was in the other
+         * direction, or we have run out of higher-sectored requests.
+         * Start again from the request with the earliest expiry time.
+         */
+        rq = deadline_fifo_request(dd, data_dir);
+    } else {
+        /*
+         * The last req was the same dir and we have a next request in
+         * sort order. No expired requests so continue on from here.
+         */
+        rq = next_rq;
+    }
 
-	/*
-	 * For a zoned block device, if we only have writes queued and none of
-	 * them can be dispatched, rq will be NULL.
-	 */
-	if (!rq)
-		return NULL;
+    /*
+     * For a zoned block device, if we only have writes queued and none of
+     * them can be dispatched, rq will be NULL.
+     */
+    if (!rq)
+        return NULL;
 
-	dd->batching = 0;
+    dd->batching = 0;
 
 dispatch_request:
-	/*
-	 * rq is the selected appropriate request.
-	 */
-	dd->batching++;
-	deadline_move_request(dd, rq);
+    /*
+     * rq is the selected appropriate request.
+     */
+    dd->batching++;
+    deadline_move_request(dd, rq);
 done:
-	/*
-	 * If the request needs its target zone locked, do it.
-	 */
-	blk_req_zone_write_lock(rq);
-	rq->rq_flags |= RQF_STARTED;
-	return rq;
+    /*
+     * If the request needs its target zone locked, do it.
+     */
+    blk_req_zone_write_lock(rq);
+    rq->rq_flags |= RQF_STARTED;
+    return rq;
 }
 
 /*
@@ -379,24 +380,24 @@ done:
  */
 static struct request *dd_dispatch_request(struct blk_mq_hw_ctx *hctx)
 {
-	struct deadline_data *dd = hctx->queue->elevator->elevator_data;
-	struct request *rq;
+    struct deadline_data *dd = hctx->queue->elevator->elevator_data;
+    struct request *rq;
 
-	spin_lock(&dd->lock);
-	rq = __dd_dispatch_request(dd);
-	spin_unlock(&dd->lock);
+    spin_lock(&dd->lock);
+    rq = __dd_dispatch_request(dd);
+    spin_unlock(&dd->lock);
 
-	return rq;
+    return rq;
 }
 
 static void dd_exit_queue(struct elevator_queue *e)
 {
-	struct deadline_data *dd = e->elevator_data;
+    struct deadline_data *dd = e->elevator_data;
 
-	BUG_ON(!list_empty(&dd->fifo_list[READ]));
-	BUG_ON(!list_empty(&dd->fifo_list[WRITE]));
+    BUG_ON(!list_empty(&dd->fifo_list[READ]));
+    BUG_ON(!list_empty(&dd->fifo_list[WRITE]));
 
-	kfree(dd);
+    kfree(dd);
 }
 
 /*
@@ -404,135 +405,135 @@ static void dd_exit_queue(struct elevator_queue *e)
  */
 static int dd_init_queue(struct request_queue *q, struct elevator_type *e)
 {
-	struct deadline_data *dd;
-	struct elevator_queue *eq;
+    struct deadline_data *dd;
+    struct elevator_queue *eq;
 
-	eq = elevator_alloc(q, e);
-	if (!eq)
-		return -ENOMEM;
+    eq = elevator_alloc(q, e);
+    if (!eq)
+        return -ENOMEM;
 
-	dd = kzalloc_node(sizeof(*dd), GFP_KERNEL, q->node);
-	if (!dd) {
-		kobject_put(&eq->kobj);
-		return -ENOMEM;
-	}
-	eq->elevator_data = dd;
+    dd = kzalloc_node(sizeof(*dd), GFP_KERNEL, q->node);
+    if (!dd) {
+        kobject_put(&eq->kobj);
+        return -ENOMEM;
+    }
+    eq->elevator_data = dd;
 
-	INIT_LIST_HEAD(&dd->fifo_list[READ]);
-	INIT_LIST_HEAD(&dd->fifo_list[WRITE]);
-	dd->sort_list[READ] = RB_ROOT;
-	dd->sort_list[WRITE] = RB_ROOT;
-	dd->fifo_expire[READ] = read_expire;
-	dd->fifo_expire[WRITE] = write_expire;
-	dd->writes_starved = writes_starved;
-	dd->front_merges = 1;
-	dd->fifo_batch = fifo_batch;
-	spin_lock_init(&dd->lock);
-	spin_lock_init(&dd->zone_lock);
-	INIT_LIST_HEAD(&dd->dispatch);
+    INIT_LIST_HEAD(&dd->fifo_list[READ]);
+    INIT_LIST_HEAD(&dd->fifo_list[WRITE]);
+    dd->sort_list[READ] = RB_ROOT;
+    dd->sort_list[WRITE] = RB_ROOT;
+    dd->fifo_expire[READ] = read_expire;
+    dd->fifo_expire[WRITE] = write_expire;
+    dd->writes_starved = writes_starved;
+    dd->front_merges = 0; /* Otimização: desativado por padrão para economizar ciclos de CPU */
+    dd->fifo_batch = fifo_batch;
+    spin_lock_init(&dd->lock);
+    spin_lock_init(&dd->zone_lock);
+    INIT_LIST_HEAD(&dd->dispatch);
 
-	q->elevator = eq;
-	return 0;
+    q->elevator = eq;
+    return 0;
 }
 
 static int dd_request_merge(struct request_queue *q, struct request **rq,
-			    struct bio *bio)
+                struct bio *bio)
 {
-	struct deadline_data *dd = q->elevator->elevator_data;
-	sector_t sector = bio_end_sector(bio);
-	struct request *__rq;
+    struct deadline_data *dd = q->elevator->elevator_data;
+    sector_t sector = bio_end_sector(bio);
+    struct request *__rq;
 
-	if (!dd->front_merges)
-		return ELEVATOR_NO_MERGE;
+    if (!dd->front_merges)
+        return ELEVATOR_NO_MERGE; /* Otimização: ignora varredura pesada na rbtree se front_merges estiver desativado */
 
-	__rq = elv_rb_find(&dd->sort_list[bio_data_dir(bio)], sector);
-	if (__rq) {
-		BUG_ON(sector != blk_rq_pos(__rq));
+    __rq = elv_rb_find(&dd->sort_list[bio_data_dir(bio)], sector);
+    if (__rq) {
+        BUG_ON(sector != blk_rq_pos(__rq));
 
-		if (elv_bio_merge_ok(__rq, bio)) {
-			*rq = __rq;
-			return ELEVATOR_FRONT_MERGE;
-		}
-	}
+        if (elv_bio_merge_ok(__rq, bio)) {
+            *rq = __rq;
+            return ELEVATOR_FRONT_MERGE;
+        }
+    }
 
-	return ELEVATOR_NO_MERGE;
+    return ELEVATOR_NO_MERGE;
 }
 
 static bool dd_bio_merge(struct blk_mq_hw_ctx *hctx, struct bio *bio)
 {
-	struct request_queue *q = hctx->queue;
-	struct deadline_data *dd = q->elevator->elevator_data;
-	struct request *free = NULL;
-	bool ret;
+    struct request_queue *q = hctx->queue;
+    struct deadline_data *dd = q->elevator->elevator_data;
+    struct request *free = NULL;
+    bool ret;
 
-	spin_lock(&dd->lock);
-	ret = blk_mq_sched_try_merge(q, bio, &free);
-	spin_unlock(&dd->lock);
+    spin_lock(&dd->lock);
+    ret = blk_mq_sched_try_merge(q, bio, &free);
+    spin_unlock(&dd->lock);
 
-	if (free)
-		blk_mq_free_request(free);
+    if (free)
+        blk_mq_free_request(free);
 
-	return ret;
+    return ret;
 }
 
 /*
  * add rq to rbtree and fifo
  */
 static void dd_insert_request(struct blk_mq_hw_ctx *hctx, struct request *rq,
-			      bool at_head)
+                  bool at_head)
 {
-	struct request_queue *q = hctx->queue;
-	struct deadline_data *dd = q->elevator->elevator_data;
-	const int data_dir = rq_data_dir(rq);
+    struct request_queue *q = hctx->queue;
+    struct deadline_data *dd = q->elevator->elevator_data;
+    const int data_dir = rq_data_dir(rq);
 
-	/*
-	 * This may be a requeue of a write request that has locked its
-	 * target zone. If it is the case, this releases the zone lock.
-	 */
-	blk_req_zone_write_unlock(rq);
+    /*
+     * This may be a requeue of a write request that has locked its
+     * target zone. If it is the case, this releases the zone lock.
+     */
+    blk_req_zone_write_unlock(rq);
 
-	if (blk_mq_sched_try_insert_merge(q, rq))
-		return;
+    if (blk_mq_sched_try_insert_merge(q, rq))
+        return;
 
-	blk_mq_sched_request_inserted(rq);
+    blk_mq_sched_request_inserted(rq);
 
-	if (at_head || blk_rq_is_passthrough(rq)) {
-		if (at_head)
-			list_add(&rq->queuelist, &dd->dispatch);
-		else
-			list_add_tail(&rq->queuelist, &dd->dispatch);
-	} else {
-		deadline_add_rq_rb(dd, rq);
+    if (at_head || blk_rq_is_passthrough(rq)) {
+        if (at_head)
+            list_add(&rq->queuelist, &dd->dispatch);
+        else
+            list_add_tail(&rq->queuelist, &dd->dispatch);
+    } else {
+        deadline_add_rq_rb(dd, rq);
 
-		if (rq_mergeable(rq)) {
-			elv_rqhash_add(q, rq);
-			if (!q->last_merge)
-				q->last_merge = rq;
-		}
+        if (rq_mergeable(rq)) {
+            elv_rqhash_add(q, rq);
+            if (!q->last_merge)
+                q->last_merge = rq;
+        }
 
-		/*
-		 * set expire time and add to fifo list
-		 */
-		rq->fifo_time = jiffies + dd->fifo_expire[data_dir];
-		list_add_tail(&rq->queuelist, &dd->fifo_list[data_dir]);
-	}
+        /*
+         * set expire time and add to fifo list
+         */
+        rq->fifo_time = jiffies + dd->fifo_expire[data_dir];
+        list_add_tail(&rq->queuelist, &dd->fifo_list[data_dir]);
+    }
 }
 
 static void dd_insert_requests(struct blk_mq_hw_ctx *hctx,
-			       struct list_head *list, bool at_head)
+                               struct list_head *list, bool at_head)
 {
-	struct request_queue *q = hctx->queue;
-	struct deadline_data *dd = q->elevator->elevator_data;
+    struct request_queue *q = hctx->queue;
+    struct deadline_data *dd = q->elevator->elevator_data;
 
-	spin_lock(&dd->lock);
-	while (!list_empty(list)) {
-		struct request *rq;
+    spin_lock(&dd->lock);
+    while (!list_empty(list)) {
+        struct request *rq;
 
-		rq = list_first_entry(list, struct request, queuelist);
-		list_del_init(&rq->queuelist);
-		dd_insert_request(hctx, rq, at_head);
-	}
-	spin_unlock(&dd->lock);
+        rq = list_first_entry(list, struct request, queuelist);
+        list_del_init(&rq->queuelist);
+        dd_insert_request(hctx, rq, at_head);
+    }
+    spin_unlock(&dd->lock);
 }
 
 /*
@@ -559,31 +560,31 @@ static void dd_prepare_request(struct request *rq, struct bio *bio)
  */
 static void dd_finish_request(struct request *rq)
 {
-	struct request_queue *q = rq->q;
+    struct request_queue *q = rq->q;
 
-	if (blk_queue_is_zoned(q)) {
-		struct deadline_data *dd = q->elevator->elevator_data;
-		unsigned long flags;
+    if (blk_queue_is_zoned(q)) {
+        struct deadline_data *dd = q->elevator->elevator_data;
+        unsigned long flags;
 
-		spin_lock_irqsave(&dd->zone_lock, flags);
-		blk_req_zone_write_unlock(rq);
-		if (!list_empty(&dd->fifo_list[WRITE])) {
-			struct blk_mq_hw_ctx *hctx;
+        spin_lock_irqsave(&dd->zone_lock, flags);
+        blk_req_zone_write_unlock(rq);
+        if (!list_empty(&dd->fifo_list[WRITE])) {
+            struct blk_mq_hw_ctx *hctx;
 
-			hctx = blk_mq_map_queue(q, rq->mq_ctx->cpu);
-			blk_mq_sched_mark_restart_hctx(hctx);
-		}
-		spin_unlock_irqrestore(&dd->zone_lock, flags);
-	}
+            hctx = blk_mq_map_queue(q, rq->mq_ctx->cpu);
+            blk_mq_sched_mark_restart_hctx(hctx);
+        }
+        spin_unlock_irqrestore(&dd->zone_lock, flags);
+    }
 }
 
 static bool dd_has_work(struct blk_mq_hw_ctx *hctx)
 {
-	struct deadline_data *dd = hctx->queue->elevator->elevator_data;
+    struct deadline_data *dd = hctx->queue->elevator->elevator_data;
 
-	return !list_empty_careful(&dd->dispatch) ||
-		!list_empty_careful(&dd->fifo_list[0]) ||
-		!list_empty_careful(&dd->fifo_list[1]);
+    return !list_empty_careful(&dd->dispatch) ||
+        !list_empty_careful(&dd->fifo_list[0]) ||
+        !list_empty_careful(&dd->fifo_list[1]);
 }
 
 /*
@@ -592,25 +593,25 @@ static bool dd_has_work(struct blk_mq_hw_ctx *hctx)
 static ssize_t
 deadline_var_show(int var, char *page)
 {
-	return sprintf(page, "%d\n", var);
+    return sprintf(page, "%d\n", var);
 }
 
 static void
 deadline_var_store(int *var, const char *page)
 {
-	char *p = (char *) page;
+    char *p = (char *) page;
 
-	*var = simple_strtol(p, &p, 10);
+    *var = simple_strtol(p, &p, 10);
 }
 
-#define SHOW_FUNCTION(__FUNC, __VAR, __CONV)				\
-static ssize_t __FUNC(struct elevator_queue *e, char *page)		\
-{									\
-	struct deadline_data *dd = e->elevator_data;			\
-	int __data = __VAR;						\
-	if (__CONV)							\
-		__data = jiffies_to_msecs(__data);			\
-	return deadline_var_show(__data, (page));			\
+#define SHOW_FUNCTION(__FUNC, __VAR, __CONV)                \
+static ssize_t __FUNC(struct elevator_queue *e, char *page)        \
+{                                                                    \
+    struct deadline_data *dd = e->elevator_data;            \
+    int __data = __VAR;                        \
+    if (__CONV)                                            \
+        __data = jiffies_to_msecs(__data);            \
+    return deadline_var_show(__data, (page));            \
 }
 SHOW_FUNCTION(deadline_read_expire_show, dd->fifo_expire[READ], 1);
 SHOW_FUNCTION(deadline_write_expire_show, dd->fifo_expire[WRITE], 1);
@@ -619,21 +620,21 @@ SHOW_FUNCTION(deadline_front_merges_show, dd->front_merges, 0);
 SHOW_FUNCTION(deadline_fifo_batch_show, dd->fifo_batch, 0);
 #undef SHOW_FUNCTION
 
-#define STORE_FUNCTION(__FUNC, __PTR, MIN, MAX, __CONV)			\
-static ssize_t __FUNC(struct elevator_queue *e, const char *page, size_t count)	\
-{									\
-	struct deadline_data *dd = e->elevator_data;			\
-	int __data;							\
-	deadline_var_store(&__data, (page));				\
-	if (__data < (MIN))						\
-		__data = (MIN);						\
-	else if (__data > (MAX))					\
-		__data = (MAX);						\
-	if (__CONV)							\
-		*(__PTR) = msecs_to_jiffies(__data);			\
-	else								\
-		*(__PTR) = __data;					\
-	return count;							\
+#define STORE_FUNCTION(__FUNC, __PTR, MIN, MAX, __CONV)            \
+static ssize_t __FUNC(struct elevator_queue *e, const char *page, size_t count)    \
+{                                                                    \
+    struct deadline_data *dd = e->elevator_data;            \
+    int __data;                                            \
+    deadline_var_store(&__data, (page));                \
+    if (__data < (MIN))                        \
+        __data = (MIN);                        \
+    else if (__data > (MAX))                    \
+        __data = (MAX);                        \
+    if (__CONV)                                            \
+        *(__PTR) = msecs_to_jiffies(__data);            \
+    else                                                \
+        *(__PTR) = __data;                                \
+    return count;                                            \
 }
 STORE_FUNCTION(deadline_read_expire_store, &dd->fifo_expire[READ], 0, INT_MAX, 1);
 STORE_FUNCTION(deadline_write_expire_store, &dd->fifo_expire[WRITE], 0, INT_MAX, 1);
@@ -643,65 +644,65 @@ STORE_FUNCTION(deadline_fifo_batch_store, &dd->fifo_batch, 0, INT_MAX, 0);
 #undef STORE_FUNCTION
 
 #define DD_ATTR(name) \
-	__ATTR(name, 0644, deadline_##name##_show, deadline_##name##_store)
+    __ATTR(name, 0644, deadline_##name##_show, deadline_##name##_store)
 
 static struct elv_fs_entry deadline_attrs[] = {
-	DD_ATTR(read_expire),
-	DD_ATTR(write_expire),
-	DD_ATTR(writes_starved),
-	DD_ATTR(front_merges),
-	DD_ATTR(fifo_batch),
-	__ATTR_NULL
+    DD_ATTR(read_expire),
+    DD_ATTR(write_expire),
+    DD_ATTR(writes_starved),
+    DD_ATTR(front_merges),
+    DD_ATTR(fifo_batch),
+    __ATTR_NULL
 };
 
 #ifdef CONFIG_BLK_DEBUG_FS
-#define DEADLINE_DEBUGFS_DDIR_ATTRS(ddir, name)				\
-static void *deadline_##name##_fifo_start(struct seq_file *m,		\
-					  loff_t *pos)			\
-	__acquires(&dd->lock)						\
-{									\
-	struct request_queue *q = m->private;				\
-	struct deadline_data *dd = q->elevator->elevator_data;		\
-									\
-	spin_lock(&dd->lock);						\
-	return seq_list_start(&dd->fifo_list[ddir], *pos);		\
-}									\
-									\
-static void *deadline_##name##_fifo_next(struct seq_file *m, void *v,	\
-					 loff_t *pos)			\
-{									\
-	struct request_queue *q = m->private;				\
-	struct deadline_data *dd = q->elevator->elevator_data;		\
-									\
-	return seq_list_next(v, &dd->fifo_list[ddir], pos);		\
-}									\
-									\
-static void deadline_##name##_fifo_stop(struct seq_file *m, void *v)	\
-	__releases(&dd->lock)						\
-{									\
-	struct request_queue *q = m->private;				\
-	struct deadline_data *dd = q->elevator->elevator_data;		\
-									\
-	spin_unlock(&dd->lock);						\
-}									\
-									\
-static const struct seq_operations deadline_##name##_fifo_seq_ops = {	\
-	.start	= deadline_##name##_fifo_start,				\
-	.next	= deadline_##name##_fifo_next,				\
-	.stop	= deadline_##name##_fifo_stop,				\
-	.show	= blk_mq_debugfs_rq_show,				\
-};									\
-									\
-static int deadline_##name##_next_rq_show(void *data,			\
-					  struct seq_file *m)		\
-{									\
-	struct request_queue *q = data;					\
-	struct deadline_data *dd = q->elevator->elevator_data;		\
-	struct request *rq = dd->next_rq[ddir];				\
-									\
-	if (rq)								\
-		__blk_mq_debugfs_rq_show(m, rq);			\
-	return 0;							\
+#define DEADLINE_DEBUGFS_DDIR_ATTRS(ddir, name)                \
+static void *deadline_##name##_fifo_start(struct seq_file *m,        \
+                      loff_t *pos)            \
+    __acquires(&dd->lock)                        \
+{                                                                    \
+    struct request_queue *q = m->private;                \
+    struct deadline_data *dd = q->elevator->elevator_data;        \
+                                                                    \
+    spin_lock(&dd->lock);                        \
+    return seq_list_start(&dd->fifo_list[ddir], *pos);        \
+}                                                                    \
+                                                                    \
+static void *deadline_##name##_fifo_next(struct seq_file *m, void *v,    \
+                     loff_t *pos)            \
+{                                                                    \
+    struct request_queue *q = m->private;                \
+    struct deadline_data *dd = q->elevator->elevator_data;        \
+                                                                    \
+    return seq_list_next(v, &dd->fifo_list[ddir], pos);        \
+}                                                                    \
+                                                                    \
+static void deadline_##name##_fifo_stop(struct seq_file *m, void *v)    \
+    __releases(&dd->lock)                        \
+{                                                                    \
+    struct request_queue *q = m->private;                \
+    struct deadline_data *dd = q->elevator->elevator_data;        \
+                                                                    \
+    spin_unlock(&dd->lock);                        \
+}                                                                    \
+                                                                    \
+static const struct seq_operations deadline_##name##_fifo_seq_ops = {    \
+    .start    = deadline_##name##_fifo_start,                \
+    .next    = deadline_##name##_fifo_next,                \
+    .stop    = deadline_##name##_fifo_stop,                \
+    .show    = blk_mq_debugfs_rq_show,                \
+};                                                                    \
+                                                                    \
+static int deadline_##name##_next_rq_show(void *data,            \
+                      struct seq_file *m)        \
+{                                                                    \
+    struct request_queue *q = data;                    \
+    struct deadline_data *dd = q->elevator->elevator_data;        \
+    struct request *rq = dd->next_rq[ddir];                \
+                                                                    \
+    if (rq)                                                \
+        __blk_mq_debugfs_rq_show(m, rq);            \
+    return 0;                                            \
 }
 DEADLINE_DEBUGFS_DDIR_ATTRS(READ, read)
 DEADLINE_DEBUGFS_DDIR_ATTRS(WRITE, write)
@@ -709,106 +710,106 @@ DEADLINE_DEBUGFS_DDIR_ATTRS(WRITE, write)
 
 static int deadline_batching_show(void *data, struct seq_file *m)
 {
-	struct request_queue *q = data;
-	struct deadline_data *dd = q->elevator->elevator_data;
+    struct request_queue *q = data;
+    struct deadline_data *dd = q->elevator->elevator_data;
 
-	seq_printf(m, "%u\n", dd->batching);
-	return 0;
+    seq_printf(m, "%u\n", dd->batching);
+    return 0;
 }
 
 static int deadline_starved_show(void *data, struct seq_file *m)
 {
-	struct request_queue *q = data;
-	struct deadline_data *dd = q->elevator->elevator_data;
+    struct request_queue *q = data;
+    struct deadline_data *dd = q->elevator->elevator_data;
 
-	seq_printf(m, "%u\n", dd->starved);
-	return 0;
+    seq_printf(m, "%u\n", dd->starved);
+    return 0;
 }
 
 static void *deadline_dispatch_start(struct seq_file *m, loff_t *pos)
-	__acquires(&dd->lock)
+    __acquires(&dd->lock)
 {
-	struct request_queue *q = m->private;
-	struct deadline_data *dd = q->elevator->elevator_data;
+    struct request_queue *q = m->private;
+    struct deadline_data *dd = q->elevator->elevator_data;
 
-	spin_lock(&dd->lock);
-	return seq_list_start(&dd->dispatch, *pos);
+    spin_lock(&dd->lock);
+    return seq_list_start(&dd->dispatch, *pos);
 }
 
 static void *deadline_dispatch_next(struct seq_file *m, void *v, loff_t *pos)
 {
-	struct request_queue *q = m->private;
-	struct deadline_data *dd = q->elevator->elevator_data;
+    struct request_queue *q = m->private;
+    struct deadline_data *dd = q->elevator->elevator_data;
 
-	return seq_list_next(v, &dd->dispatch, pos);
+    return seq_list_next(v, &dd->dispatch, pos);
 }
 
 static void deadline_dispatch_stop(struct seq_file *m, void *v)
-	__releases(&dd->lock)
+    __releases(&dd->lock)
 {
-	struct request_queue *q = m->private;
-	struct deadline_data *dd = q->elevator->elevator_data;
+    struct request_queue *q = m->private;
+    struct deadline_data *dd = q->elevator->elevator_data;
 
-	spin_unlock(&dd->lock);
+    spin_unlock(&dd->lock);
 }
 
 static const struct seq_operations deadline_dispatch_seq_ops = {
-	.start	= deadline_dispatch_start,
-	.next	= deadline_dispatch_next,
-	.stop	= deadline_dispatch_stop,
-	.show	= blk_mq_debugfs_rq_show,
+    .start    = deadline_dispatch_start,
+    .next    = deadline_dispatch_next,
+    .stop    = deadline_dispatch_stop,
+    .show    = blk_mq_debugfs_rq_show,
 };
 
-#define DEADLINE_QUEUE_DDIR_ATTRS(name)						\
-	{#name "_fifo_list", 0400, .seq_ops = &deadline_##name##_fifo_seq_ops},	\
-	{#name "_next_rq", 0400, deadline_##name##_next_rq_show}
+#define DEADLINE_QUEUE_DDIR_ATTRS(name)                        \
+    {#name "_fifo_list", 0400, .seq_ops = &deadline_##name##_fifo_seq_ops},    \
+    {#name "_next_rq", 0400, deadline_##name##_next_rq_show}
 static const struct blk_mq_debugfs_attr deadline_queue_debugfs_attrs[] = {
-	DEADLINE_QUEUE_DDIR_ATTRS(read),
-	DEADLINE_QUEUE_DDIR_ATTRS(write),
-	{"batching", 0400, deadline_batching_show},
-	{"starved", 0400, deadline_starved_show},
-	{"dispatch", 0400, .seq_ops = &deadline_dispatch_seq_ops},
-	{},
+    DEADLINE_QUEUE_DDIR_ATTRS(read),
+    DEADLINE_QUEUE_DDIR_ATTRS(write),
+    {"batching", 0400, deadline_batching_show},
+    {"starved", 0400, deadline_starved_show},
+    {"dispatch", 0400, .seq_ops = &deadline_dispatch_seq_ops},
+    {},
 };
 #undef DEADLINE_QUEUE_DDIR_ATTRS
 #endif
 
 static struct elevator_type mq_deadline = {
-	.ops.mq = {
-		.insert_requests	= dd_insert_requests,
-		.dispatch_request	= dd_dispatch_request,
-		.prepare_request	= dd_prepare_request,
-		.finish_request		= dd_finish_request,
-		.next_request		= elv_rb_latter_request,
-		.former_request		= elv_rb_former_request,
-		.bio_merge		= dd_bio_merge,
-		.request_merge		= dd_request_merge,
-		.requests_merged	= dd_merged_requests,
-		.request_merged		= dd_request_merged,
-		.has_work		= dd_has_work,
-		.init_sched		= dd_init_queue,
-		.exit_sched		= dd_exit_queue,
-	},
+    .ops.mq = {
+        .insert_requests    = dd_insert_requests,
+        .dispatch_request    = dd_dispatch_request,
+        .prepare_request    = dd_prepare_request,
+        .finish_request        = dd_finish_request,
+        .next_request        = elv_rb_latter_request,
+        .former_request        = elv_rb_former_request,
+        .bio_merge        = dd_bio_merge,
+        .request_merge        = dd_request_merge,
+        .requests_merged    = dd_merged_requests,
+        .request_merged        = dd_request_merged,
+        .has_work        = dd_has_work,
+        .init_sched        = dd_init_queue,
+        .exit_sched        = dd_exit_queue,
+    },
 
-	.uses_mq	= true,
+    .uses_mq    = true,
 #ifdef CONFIG_BLK_DEBUG_FS
-	.queue_debugfs_attrs = deadline_queue_debugfs_attrs,
+    .queue_debugfs_attrs = deadline_queue_debugfs_attrs,
 #endif
-	.elevator_attrs = deadline_attrs,
-	.elevator_name = "mq-deadline",
-	.elevator_alias = "deadline",
-	.elevator_owner = THIS_MODULE,
+    .elevator_attrs = deadline_attrs,
+    .elevator_name = "mq-deadline",
+    .elevator_alias = "deadline",
+    .elevator_owner = THIS_MODULE,
 };
 MODULE_ALIAS("mq-deadline-iosched");
 
 static int __init deadline_init(void)
 {
-	return elv_register(&mq_deadline);
+    return elv_register(&mq_deadline);
 }
 
 static void __exit deadline_exit(void)
 {
-	elv_unregister(&mq_deadline);
+    elv_unregister(&mq_deadline);
 }
 
 module_init(deadline_init);
