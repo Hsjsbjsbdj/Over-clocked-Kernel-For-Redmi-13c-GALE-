@@ -1,0 +1,12 @@
+--- drivers/parisc/lasi.c
++++ drivers/parisc/lasi.c
+@@ -209,8 +208,7 @@ static int __init lasi_init_chip(struct parisc_device *dev)
+ 	/* Done init'ing, register this driver */
+ 	ret = gsc_common_setup(dev, lasi);
+ 	if (ret) {
+-		kfree(lasi);
+-		return ret;
++		goto err_irq;
+ 	}
+ 
+ 	gsc_fixup_irqs(dev, lasi, lasi_choose_irq);
