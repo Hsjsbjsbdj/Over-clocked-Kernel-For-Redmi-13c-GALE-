@@ -1,4 +1,4 @@
-name: Build Gale OC Kernel
+name: Build Gale OC Kernel 1.0
 
 on:
   workflow_dispatch:
