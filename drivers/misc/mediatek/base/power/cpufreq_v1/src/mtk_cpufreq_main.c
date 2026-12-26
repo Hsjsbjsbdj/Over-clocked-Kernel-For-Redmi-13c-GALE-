@@ -1241,7 +1241,7 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 		/* Sync p */
 		if (_mt_cpufreq_sync_opp_tbl_idx(p) >= 0)
 			if (p->idx_normal_max_opp == -1)
-				p->idx_normal_max_opp = p->idx_opp_tbl;
+				p->idx_normal_max_opp = 0;
 
 		/* use cur phy freq is better */
 		policy->cur = cpu_dvfs_get_cur_freq(p);
@@ -1266,8 +1266,8 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 			/* init cci freq idx */
 			if (_mt_cpufreq_sync_opp_tbl_idx(p_cci) >= 0)
 				if (p_cci->idx_normal_max_opp == -1)
-					p_cci->idx_normal_max_opp =
-					p_cci->idx_opp_tbl;
+					p_cci->idx_normal_max_opp = 0
+					
 
 			opp_tbl_m_cci_info = &opp_tbls_m[MT_CPU_DVFS_CCI][lv];
 			p_cci->freq_tbl = opp_tbl_m_cci_info->opp_tbl_m;
