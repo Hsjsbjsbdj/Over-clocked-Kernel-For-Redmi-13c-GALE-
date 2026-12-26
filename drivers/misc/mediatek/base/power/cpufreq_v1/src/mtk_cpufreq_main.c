@@ -1266,7 +1266,7 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 			/* init cci freq idx */
 			if (_mt_cpufreq_sync_opp_tbl_idx(p_cci) >= 0)
 				if (p_cci->idx_normal_max_opp == -1)
-					p_cci->idx_normal_max_opp = 0
+					p_cci->idx_normal_max_opp = 0;
 					
 
 			opp_tbl_m_cci_info = &opp_tbls_m[MT_CPU_DVFS_CCI][lv];
