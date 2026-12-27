@@ -1,6 +1,6 @@
-# 🎩​Elegant Kernel — Redmi 13C / POCO C65 (MTK G85)
+# Overclocked Kernel ( Based off 🎩​Elegant) — Redmi 13C / POCO C65 (MTK G85)
 
-**🎴​Elegant Kernel** is a custom Android kernel focused on **performance and stability without compromising battery life**.
+**Overclocked Kernel (based off 🎩​Elegant) ** is a custom Android kernel focused on **performance and stability without compromising battery life**.
 
 Designed specifically for **Xiaomi Redmi 13C / POCO C65 (MediaTek Helio G85)**.
 
@@ -11,7 +11,6 @@ Designed specifically for **Xiaomi Redmi 13C / POCO C65 (MediaTek Helio G85)**.
 ## ✨ Features & Goals
 
 - ⚡ **Enhanced Performance:** Optimized CPU governors and I/O schedulers for smoother daily usage.
-- 🔋 **Battery Efficiency:** Tweak-level power management to reduce idle drain.
 - 🛡️ **Root Ready:** Built-in **Apatch** support.
 - 🛠️ **Rock-Solid Stability:** Tested against thermal throttling and system freezes.
 
