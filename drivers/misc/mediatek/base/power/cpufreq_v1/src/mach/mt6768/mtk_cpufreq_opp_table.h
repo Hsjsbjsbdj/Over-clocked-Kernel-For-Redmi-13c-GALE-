@@ -716,7 +716,7 @@
 #define CPU_DVFS_FREQ15_CCI_G75	        500000		/* KHz */
 
 /* for DVFS OPP table L */
-#define CPU_DVFS_VOLT0_VPROC1_G75	103125		/* 10uV */
+#define CPU_DVFS_VOLT0_VPROC1_G75	 98750		/* 10uV */
 #define CPU_DVFS_VOLT1_VPROC1_G75	 93125		/* 10uV */
 #define CPU_DVFS_VOLT2_VPROC1_G75	 89375		/* 10uV */
 #define CPU_DVFS_VOLT3_VPROC1_G75	 88125		/* 10uV */
