@@ -636,6 +636,12 @@ unsigned int mt_gpufreq_update_volt(unsigned int pmic_volt[], unsigned int array
 {
 	int i;
 	int target_idx;
+	(void)i;
+	(void)target_idx;
+	(void)pmic_volt;
+	(void)array_size;
+	mt_gpufreq_restore_default_volt();
+	return 0;
 
 	mutex_lock(&mt_gpufreq_lock);
 
